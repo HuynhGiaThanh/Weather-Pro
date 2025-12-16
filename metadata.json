@@ -1,0 +1,7 @@
+{
+  "name": "WeatherPro Fullstack",
+  "description": "Ứng dụng dự báo thời tiết toàn diện với tính năng đăng ký, đăng nhập và quản lý danh sách yêu thích cá nhân.",
+  "requestFramePermissions": [
+    "geolocation"
+  ]
+}
