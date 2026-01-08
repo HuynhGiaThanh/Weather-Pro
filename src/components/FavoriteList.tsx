@@ -17,36 +17,46 @@ const FavoriteItem: React.FC<{ city: string; unit: TemperatureUnit }> = ({ city,
   // This effect handles fetching data whenever the item is expanded
   // or when the unit changes while it's already expanded. This ensures data is never stale.
   useEffect(() => {
-    if (!isExpanded) {
-      return;
+    let isMounted = true;
+
+    if (isExpanded) {
+      const fetchData = async () => {
+        setLoading(true);
+        try {
+          const weather = await weatherService.getWeather(city, unit);
+          if (isMounted) {
+            setData(weather);
+          }
+        } catch (err) {
+          if (isMounted) {
+            console.error(err);
+            setData(null); // Clear data on error
+          }
+        } finally {
+          if (isMounted) {
+            setLoading(false);
+          }
+        }
+      };
+      fetchData();
     }
 
-    const fetchData = async () => {
-      setLoading(true);
-      try {
-        const weather = await weatherService.getWeather(city, unit);
-        setData(weather);
-      } catch (err) {
-        console.error(err);
-        setData(null); // Clear data on error to show error message
-      } finally {
-        setLoading(false);
-      }
+    return () => {
+      isMounted = false;
     };
-
-    fetchData();
   }, [isExpanded, unit, city]);
 
-  const handleToggle = (e: React.MouseEvent) => {
-    e.preventDefault();
+  const handleToggle = () => {
     setIsExpanded(!isExpanded);
   };
 
   return (
     <div className={`bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-100 dark:border-slate-700 overflow-hidden transition-all duration-300 hover:shadow-md ${isExpanded ? 'ring-2 ring-primary/20' : ''}`}>
-      <div 
-        className="p-4 flex items-center justify-between cursor-pointer bg-slate-50/50 dark:bg-slate-700/50 hover:bg-slate-50 dark:hover:bg-slate-700"
+      <button
+        type="button"
+        className="w-full text-left p-4 flex items-center justify-between bg-slate-50/50 dark:bg-slate-700/50 hover:bg-slate-50 dark:hover:bg-slate-700"
         onClick={handleToggle}
+        aria-expanded={isExpanded}
       >
         <div className="flex items-center gap-4">
           <div className={`w-12 h-12 rounded-full flex items-center justify-center transition-colors ${isExpanded ? 'bg-primary text-white' : 'bg-blue-50 dark:bg-blue-900/30 text-primary'}`}>
@@ -57,10 +67,10 @@ const FavoriteItem: React.FC<{ city: string; unit: TemperatureUnit }> = ({ city,
             <p className="text-xs text-slate-500 dark:text-slate-400">{isExpanded ? 'Nhấn để thu gọn' : 'Nhấn để xem chi tiết'}</p>
           </div>
         </div>
-        <button className={`p-2 rounded-full transition-all ${isExpanded ? 'bg-slate-100 dark:bg-slate-600 text-primary rotate-180' : 'text-slate-400 dark:text-slate-500'}`}>
+        <div className={`p-2 rounded-full transition-transform duration-300 ${isExpanded ? 'rotate-180' : ''}`}>
           <ChevronDown className="w-5 h-5" />
-        </button>
-      </div>
+        </div>
+      </button>
 
       {isExpanded && (
         <div className="p-4 border-t border-slate-100 dark:border-slate-700 bg-white dark:bg-slate-800 animate-in slide-in-from-top-2 duration-200">

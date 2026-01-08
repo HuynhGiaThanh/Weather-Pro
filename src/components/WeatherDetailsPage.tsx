@@ -4,8 +4,10 @@ import { Loader2, AlertTriangle } from 'lucide-react';
 import WeatherCard from './WeatherCard';
 import HourlyForecastChart from './HourlyForecastChart';
 import ForecastChart from './ForecastChart';
+import ForecastList from './ForecastList';
 import { weatherService } from '../services/weatherService';
 import { WeatherData, ForecastData, User, TemperatureUnit, HourlyData } from '../types';
+import { useAIChat } from '../contexts/AIChatContext';
 
 interface WeatherDetailsPageProps {
   user: User;
@@ -21,6 +23,7 @@ const WeatherDetailsPage: React.FC<WeatherDetailsPageProps> = ({ user, unit, onU
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [favLoading, setFavLoading] = useState(false);
+  const { setCurrentCity } = useAIChat();
 
   const isFavorite = user.favorites.includes(decodeURIComponent(city || ''));
 
@@ -39,15 +42,20 @@ const WeatherDetailsPage: React.FC<WeatherDetailsPageProps> = ({ user, unit, onU
         setWeather(weatherData);
         setForecast(forecastData);
         setHourly(hourlyData);
+        setCurrentCity(decodedCity); // Cập nhật thành phố cho AI
       } catch (err) {
         setError('Không thể tải dữ liệu thời tiết. Vui lòng thử lại.');
+        setCurrentCity(null); // Xóa context khi có lỗi
       } finally {
         setLoading(false);
       }
     };
 
     fetchData();
-  }, [city, unit]);
+
+    return () => setCurrentCity(null); // Cleanup khi component unmount
+
+  }, [city, unit, setCurrentCity]);
 
   const handleToggleFavorite = async () => {
     if (!city) return;
@@ -100,6 +108,7 @@ const WeatherDetailsPage: React.FC<WeatherDetailsPageProps> = ({ user, unit, onU
       />
       <HourlyForecastChart data={hourly} unit={unit} />
       <ForecastChart data={forecast} unit={unit} />
+      <ForecastList data={forecast} unit={unit} />
     </div>
   );
 };

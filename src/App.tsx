@@ -1,14 +1,17 @@
 import React, { useState, useEffect } from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useNavigate } from 'react-router-dom';
 import AuthPage from './AuthPage';
 import WeatherDetailsPage from './components/WeatherDetailsPage';
+import HomePage from './components/HomePage';
 import Layout from './components/Layout';
 import { authService } from './services/authService';
 import { weatherService } from './services/weatherService';
 import { mockDb } from './services/mockDb';
+import { AIChatProvider } from './contexts/AIChatContext';
 import { User, TemperatureUnit } from './types';
 
-function App() {
+// Component con để sử dụng useNavigate trong useEffect
+function AppContent() {
   const [user, setUser] = useState<User | null>(null);
   const [unit, setUnit] = useState<TemperatureUnit>(
     () => (localStorage.getItem('temperature_unit') as TemperatureUnit) || 'C'
@@ -81,7 +84,7 @@ function App() {
   const defaultRedirectPath = user?.favorites?.[0] ? `/weather/${encodeURIComponent(user.favorites[0])}` : '/weather/Hanoi';
 
   return (
-    <BrowserRouter>
+    <>
       <Routes>
         <Route 
           path="/login" 
@@ -93,23 +96,39 @@ function App() {
         />
         <Route 
           path="/" 
-          element={
-            user ? <Navigate to={defaultRedirectPath} replace /> : <Navigate to="/login" />
-          } 
+          element={ // Use HomePage for the root path
+            user ? (
+              <AIChatProvider>
+                <Layout user={user} onLogout={handleLogout} onUpdateUser={setUser} unit={unit} onUnitChange={handleUnitChange}>
+                  <HomePage favorites={user.favorites} unit={unit} />
+                </Layout>
+              </AIChatProvider>
+            ) : <Navigate to="/login" />
+          }
         />
         <Route
           path="/weather/:city"
           element={
             user ? (
-              <Layout user={user} onLogout={handleLogout} onUpdateUser={setUser} unit={unit} onUnitChange={handleUnitChange}>
-                <WeatherDetailsPage user={user} onUpdateFavorites={updateFavorites} unit={unit} />
-              </Layout>
+              <AIChatProvider>
+                <Layout user={user} onLogout={handleLogout} onUpdateUser={setUser} unit={unit} onUnitChange={handleUnitChange}>
+                  <WeatherDetailsPage user={user} onUpdateFavorites={updateFavorites} unit={unit} />
+                </Layout>
+              </AIChatProvider>
             ) : (
               <Navigate to="/login" />
             )
           }
         />
       </Routes>
+    </>
+  );
+}
+
+function App() {
+  return (
+    <BrowserRouter>
+      <AppContent />
     </BrowserRouter>
   );
 }

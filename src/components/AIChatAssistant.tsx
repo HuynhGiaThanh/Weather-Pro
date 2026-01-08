@@ -1,13 +1,15 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { MessageCircle, X, Send, Loader2, Bot, User as UserIcon, Sparkles } from 'lucide-react';
-import { GoogleGenerativeAI, FunctionDeclaration, SchemaType, Part } from "@google/generative-ai";
+import { GoogleGenerativeAI, FunctionDeclaration, SchemaType, Part, Content } from "@google/generative-ai";
 import { weatherService } from '../services/weatherService';
 import { TemperatureUnit } from '../types';
+import { useAIChat } from '../contexts/AIChatContext';
 
 interface Message {
   id: string;
   role: 'user' | 'model';
-  text: string;
+  displayText: string;
+  parts: Part[];
 }
 
 interface AIChatAssistantProps {
@@ -24,7 +26,7 @@ const generateId = () => {
 };
 
 const WELCOME_MESSAGE_ID = 'welcome';
-const GEMINI_MODEL_NAME = 'gemini-1.5-pro';
+const GEMINI_MODEL_NAME = 'gemini-1.5-flash'; // Sửa model theo yêu cầu
 const MAX_FUNCTION_CALL_LOOPS = 3;
 
 const AIChatAssistant: React.FC<AIChatAssistantProps> = ({ unit }) => {
@@ -33,12 +35,14 @@ const AIChatAssistant: React.FC<AIChatAssistantProps> = ({ unit }) => {
     {
       role: 'model',
       id: WELCOME_MESSAGE_ID,
-      text: 'Xin chào! Tôi là trợ lý AI của WeatherPro. Tôi có thể giúp gì cho bạn hôm nay?'
-    }
+      displayText: 'Xin chào! Tôi là trợ lý AI của WeatherPro. Tôi có thể giúp gì cho bạn hôm nay?',
+      parts: [{ text: 'Xin chào! Tôi là trợ lý AI của WeatherPro. Tôi có thể giúp gì cho bạn hôm nay?' }]
+    },
   ]);
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const { currentCity } = useAIChat(); // Lấy thành phố hiện tại từ context
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -75,38 +79,62 @@ const AIChatAssistant: React.FC<AIChatAssistantProps> = ({ unit }) => {
     },
   };
 
-  const handleSend = async () => {
-    if (!input.trim()) return;
+  // --- Tối ưu hóa: Memoize AI model và config để tránh khởi tạo lại không cần thiết ---
+  const genAI = useMemo(() => {
+    const apiKey = import.meta.env.VITE_GEMINI_API_KEY;
+    if (!apiKey) {
+      console.error("Chưa cấu hình VITE_GEMINI_API_KEY trong .env.local");
+      return null;
+    }
+    return new GoogleGenerativeAI(apiKey);
+  }, []);
 
-    const userMessage: Message = { id: generateId(), role: 'user', text: input };
+  const tools = useMemo(() => [{ functionDeclarations: [weatherToolDeclaration, forecastToolDeclaration] }], []);
+
+  const model = useMemo(() => {
+    if (!genAI) return null;
+    
+    const systemInstruction = `Bạn là trợ lý thời tiết WeatherPro thân thiện.
+- Đơn vị nhiệt độ người dùng đang chọn là: ${unit === 'C' ? 'Celsius (°C)' : 'Fahrenheit (°F)'}.
+- Thành phố người dùng đang xem là: ${currentCity || 'chưa xác định'}. Nếu người dùng hỏi về thời tiết mà không nói rõ thành phố, hãy dựa vào thành phố này.
+- Khi được hỏi về thời tiết, HÃY DÙNG TOOL để lấy số liệu thực tế.
+- Trả lời ngắn gọn bằng tiếng Việt.`;
+
+    return genAI.getGenerativeModel({
+      model: GEMINI_MODEL_NAME, 
+      systemInstruction,
+      tools,
+    });
+  }, [genAI, unit, currentCity, tools]);
+
+  const handleSend = async () => {
+    if (!input.trim() || !model) {
+      if (!model) {
+        const errorMsg: Message = { id: generateId(), role: 'model', displayText: 'Lỗi khởi tạo AI. Vui lòng kiểm tra API Key.', parts: [{ text: 'Lỗi khởi tạo AI. Vui lòng kiểm tra API Key.' }] };
+        setMessages(prev => [...prev, errorMsg]);
+      }
+      return;
+    }
+
+    const userMessage: Message = { id: generateId(), role: 'user', displayText: input, parts: [{ text: input }] };
     setMessages(prev => [...prev, userMessage]);
     setInput('');
     setIsLoading(true);
 
     try {
-      // 1. Lấy API Key chuẩn Vite
-      const apiKey = import.meta.env.VITE_GEMINI_API_KEY;
-      if (!apiKey) throw new Error("Chưa cấu hình VITE_GEMINI_API_KEY trong .env.local");
+      // Construct the history from the state, which now contains the correct 'parts'
+      const history: Content[] = messages
+        .filter(m => m.id !== WELCOME_MESSAGE_ID)
+        .map(m => ({
+          role: m.role,
+          parts: m.parts
+        }));
 
-      const genAI = new GoogleGenerativeAI(apiKey);
-      
-      // 2. Sử dụng Model 'gemini-1.5-pro'
-      const model = genAI.getGenerativeModel({
-        model: GEMINI_MODEL_NAME, 
-        systemInstruction: `Bạn là trợ lý thời tiết WeatherPro thân thiện. Đơn vị nhiệt độ người dùng đang chọn là: ${unit === 'C' ? 'Celsius (°C)' : 'Fahrenheit (°F)'}.
-        - Trò chuyện vui vẻ với người dùng.
-        - Khi được hỏi về thời tiết, HÃY DÙNG TOOL để lấy số liệu thực tế.
-        - Trả lời ngắn gọn bằng tiếng Việt.`,
-        tools: [{ functionDeclarations: [weatherToolDeclaration, forecastToolDeclaration] }],
-      });
       const chat = model.startChat({
-        history: messages.filter(m => m.id !== WELCOME_MESSAGE_ID).map(m => ({
-            role: m.role,
-            parts: [{ text: m.text }]
-        }))
+        history: history
       });
 
-      let result = await chat.sendMessage(userMessage.text);
+      let result = await chat.sendMessage(input);
       let response = await result.response;
       
       // 3. Xử lý gọi hàm (Function Calling)
@@ -118,14 +146,27 @@ const AIChatAssistant: React.FC<AIChatAssistantProps> = ({ unit }) => {
 
         for (const fc of functionCalls) {
           const args: any = fc.args;
-          const city = args.city || "Vietnam"; 
+          // If AI doesn't provide a city, use the one from context.
+          const cityToQuery = args.city || currentCity;
           const functionUnit = (args.unit === 'F' ? 'F' : 'C') as TemperatureUnit;
-          let functionResult: any = { error: "Lỗi lấy dữ liệu" };
+          let functionResult: any;
 
-          try {
-            if (fc.name === 'getWeather') functionResult = await weatherService.getWeather(city, functionUnit);
-            else if (fc.name === 'getForecast') functionResult = await weatherService.getForecast(city, functionUnit);
-          } catch (e) { console.error(e); }
+          if (!cityToQuery) {
+            // If there's still no city, we can't proceed.
+            // Let's tell Gemini it needs to ask the user for a city.
+            functionResult = { error: "Không có thông tin thành phố. Vui lòng hỏi người dùng xem họ muốn biết thời tiết ở đâu." };
+          } else {
+            try {
+              if (fc.name === 'getWeather') {
+                functionResult = await weatherService.getWeather(cityToQuery, functionUnit);
+              } else if (fc.name === 'getForecast') {
+                functionResult = await weatherService.getForecast(cityToQuery, functionUnit);
+              }
+            } catch (e) {
+              console.error(`Error calling tool ${fc.name} for city ${cityToQuery}:`, e);
+              functionResult = { error: `Không thể lấy dữ liệu cho ${cityToQuery}.` };
+            }
+          }
 
           functionResponseParts.push({
             functionResponse: { name: fc.name, response: { result: functionResult } }
@@ -140,13 +181,15 @@ const AIChatAssistant: React.FC<AIChatAssistantProps> = ({ unit }) => {
       }
 
       const aiResponseText = response.text();
-      setMessages(prev => [...prev, { id: generateId(), role: 'model', text: aiResponseText }]);
+      const aiMessage: Message = { id: generateId(), role: 'model', displayText: aiResponseText, parts: response.parts };
+      setMessages(prev => [...prev, aiMessage]);
 
     } catch (error: any) {
       console.error("AI Error:", error);
       let msg = 'Lỗi kết nối AI. Vui lòng thử lại sau.';
       if (error.message?.includes('404')) msg = 'Model AI không tìm thấy (404). Vui lòng kiểm tra lại cấu hình model.';
-      setMessages(prev => [...prev, { id: generateId(), role: 'model', text: msg }]);
+      const errorMsg: Message = { id: generateId(), role: 'model', displayText: msg, parts: [{ text: msg }] };
+      setMessages(prev => [...prev, errorMsg]);
     } finally {
       setIsLoading(false);
     }
@@ -166,7 +209,7 @@ const AIChatAssistant: React.FC<AIChatAssistantProps> = ({ unit }) => {
       </button>
 
       {isOpen && (
-        <div className="fixed bottom-6 right-6 w-full max-w-[380px] h-[550px] bg-white rounded-2xl shadow-2xl flex flex-col z-50 border border-slate-200 overflow-hidden animate-in fade-in slide-in-from-bottom-10 duration-300">
+        <div className="fixed bottom-6 right-6 w-full max-w-[380px] h-[550px] bg-white/80 dark:bg-slate-800/80 backdrop-blur-xl rounded-2xl shadow-2xl flex flex-col z-50 border border-slate-200/80 dark:border-slate-700/80 overflow-hidden animate-in fade-in slide-in-from-bottom-10 duration-300">
           <div className="bg-gradient-to-r from-primary to-blue-600 p-4 flex justify-between items-center text-white">
             <div className="flex items-center gap-2">
               <Bot className="w-5 h-5" />
@@ -175,7 +218,7 @@ const AIChatAssistant: React.FC<AIChatAssistantProps> = ({ unit }) => {
             <button onClick={() => setIsOpen(false)} className="p-1 hover:bg-white/20 rounded-lg" title="Đóng chat" aria-label="Đóng chat"><X className="w-5 h-5" /></button>
           </div>
 
-          <div className="flex-grow overflow-y-auto p-4 space-y-4 bg-slate-50 scrollbar-thin">
+          <div className="flex-grow overflow-y-auto p-4 space-y-4 bg-transparent scrollbar-thin">
             {messages.map((msg) => (
               <div key={msg.id} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
                 <div className={`flex max-w-[85%] gap-2 ${msg.role === 'user' ? 'flex-row-reverse' : 'flex-row'}`}>
@@ -183,7 +226,7 @@ const AIChatAssistant: React.FC<AIChatAssistantProps> = ({ unit }) => {
                     {msg.role === 'user' ? <UserIcon size={14} /> : <Bot size={16} />}
                   </div>
                   <div className={`p-3 rounded-2xl text-sm leading-relaxed ${msg.role === 'user' ? 'bg-primary text-white rounded-tr-none' : 'bg-white text-slate-800 border border-slate-200 shadow-sm rounded-tl-none'}`}>
-                    {msg.text}
+                    {msg.displayText}
                   </div>
                 </div>
               </div>
@@ -192,8 +235,8 @@ const AIChatAssistant: React.FC<AIChatAssistantProps> = ({ unit }) => {
             <div ref={messagesEndRef} />
           </div>
 
-          <div className="p-4 bg-white border-t border-slate-100">
-            <div className="flex items-center gap-2 bg-slate-50 p-1.5 rounded-full border border-slate-200 focus-within:border-primary">
+          <div className="p-4 bg-white/80 dark:bg-slate-800/80 border-t border-slate-200/80 dark:border-slate-700/80">
+            <div className="flex items-center gap-2 bg-slate-100/80 dark:bg-slate-700/50 p-1.5 rounded-full border border-slate-200 dark:border-slate-600 focus-within:border-primary">
               <input type="text" value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={handleKeyPress} placeholder="Hỏi về thời tiết..." disabled={isLoading} className="flex-grow px-3 py-1.5 bg-transparent outline-none text-slate-700 text-sm" />
               <button onClick={handleSend} disabled={!input.trim() || isLoading} className="p-2 bg-primary text-white rounded-full hover:bg-blue-600 disabled:opacity-50" aria-label="Gửi tin nhắn"><Send className="w-4 h-4" /></button>
             </div>
